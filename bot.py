@@ -86,7 +86,7 @@ TH = [(n, re.compile(r, re.I)) for n, r in [
  ("Obby & tower", r"obby|parkour|tower of|climb|jump"), ("Tower defense", r"defen[sc]e|\btd\b"), ("Fighting & shooters", r"fps|shooter|sniper|combat|pvp|fight|duel|battle|boxing|arena"),
  ("Hide & party", r"hide|musical|\btag\b|minigame"), ("Cars & racing", r"\bcars?\b|racing|race|drive|driving|drift|bike"), ("Downhill & sleds", r"hill|sled|slide|slope|skat|\bski"),
  ("Anime", r"anime|shinobi|ninja|jujutsu|naruto|piece|titan"), ("Steal games", r"\bsteal|brainrot|thief|heist"), ("Survival", r"surviv|nights|days")]]
-SEAS = re.compile(r"santa|christmas|xmas|gift|snow|new year|halloween|easter|valentine", re.I)
+SEAS = re.compile(r"santa|krampus|christmas|xmas|gift|snow|new year|halloween|easter|valentine", re.I)
 clean = lambda n: re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]|\([^)]*(upd|new|beta)[^)]*\)", "", n, flags=re.I)).strip() or n
 cl = lambda x: max(0, min(1, x))
 
