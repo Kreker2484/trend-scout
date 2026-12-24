@@ -1,5 +1,5 @@
 """Roblox trend scout. Plain Python, no AI, no API keys. Reads public Roblox stats, keeps history in data.json, writes index.html."""
-import json, os, re, time, math, html, uuid, statistics, urllib.request, urllib.parse
+import glob, json, os, re, time, math, html, uuid, statistics, urllib.request, urllib.parse
 from datetime import datetime, timezone
 
 MAX_GAMES = 4000      # how many games to keep tracking
@@ -62,12 +62,17 @@ def discover():
     for sort in ("up-and-coming", "top-trending", "top-playing-now", "fun-with-friends", "top-revisited"):
         add(get(f"{base}get-sort-content?sessionId={S}&sortId={sort}&device=all&country=all"), sort)
     words = [w for w in WORDS if len(w) > 2 or w == "+1"]
-    k = NOW // 10800 * 37 % len(words); words = words[k:] + words[:k]   # start somewhere else each scan
+    k = NOW // 10800 * 37 % len(words); words = [d["q"] for d in asked()] + words[k:] + words[:k]   # start somewhere else each scan
     for w in words:
         if time.time() > NOW + 6 * 60: break
         add(get(f"https://apis.roblox.com/search-api/omni-search?searchQuery={urllib.parse.quote(w)}&pageType=all&sessionId={S}", 2), "search")
     print("found", len(found), "games", COUNT, round(time.time() - NOW), "seconds", flush=True)
     return found
+
+def asked():
+    """What was searched for on the page: those words and games are kept in every scan."""
+    L = [json.load(open(f, encoding="utf8")) for f in glob.glob("s/*.json")]
+    return sorted(L, key=lambda d: -d["at"])[:12]
 
 def chunks(l, n):
     for i in range(0, len(l), n): yield l[i:i + n]
@@ -107,6 +112,7 @@ def scan(db):
     if len(found) < 50: raise SystemExit("Roblox gave almost no games, so nothing was changed. The next run will try again.")
     # Visits and launch dates need a separate, slower lookup. Most useful games first: never looked up, then not on any list, then oldest lookup.
     want = [u for u, f in found.items() if f["n"] >= MIN_PLAYERS] + [u for u in G if u not in found]
+    want += [u for d in asked() for u in d["ids"] if u not in found and u not in G]
     rank = lambda u: (0 if not G.get(u, {}).get("made") else 1 if u not in found else 2, G.get(u, {}).get("looked", 0) // 10800, -found.get(u, {}).get("n", 0))
     det, bad = {}, 0
     for c in chunks(sorted(set(want), key=rank), 50):
@@ -130,12 +136,12 @@ def scan(db):
     db["scans"] = db.get("scans", 0) + 1; db["at"] = NOW
     return found
 
-def rate(db):
+def rate(db, norm=None):
     rows = []
     def base(hours, tol):   # how the whole of Roblox moved, so evenings and weekends don't look like trends
         r = [x["p"][-1][1] / q[1] for x in db["games"].values() for q in [near(x["p"][:-1], hours, tol)] if q and q[1] >= 300 and x["p"][-1][0] == NOW]
         return statistics.median(r) if len(r) >= 30 else 1
-    b1, b7 = base(24, 2.5) or 1, base(168, 13) or 1
+    b1, b7 = norm or (base(24, 2.5) or 1, base(168, 13) or 1)
     today = datetime.now(timezone.utc).date()
     for u, x in db["games"].items():
         t, n = x["p"][-1][:2]
@@ -188,21 +194,24 @@ def page(db, rows):
         return "".join(f'<div class="row"><p><b>{e(n)}</b> <span class="r">{a} up, {b} down</span></p><div class="track"><div class="up" style="width:{99*a/m:.0f}%"></div><div class="dn" style="width:{99*b/m:.0f}%"></div></div><p class="sm">{"Up: " + e(x) if x else ""}</p></div>' for n, a, b, x in L)
     ask = "Here are today's top rising Roblox games from my trend scout. For each one, check how many copies exist and give me one original idea I can build alone: " + "; ".join(f'{r["game"]} ({r["players"]:,} players, {r["per"]} per 1K visits, {r["like"]}% likes, {r["age"]} days old)' for r in top)
     none = lambda h: f"<p>This fills in after about {h} of scans.</p>"
+    repo = os.environ.get("GITHUB_REPOSITORY", "Kreker2484/trend-scout")
     return f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Roblox trend scout</title><style>
 *{{box-sizing:border-box}}body{{margin:0;background:#fff;color:#14213a;font:17px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;-webkit-text-size-adjust:100%}}a{{color:inherit}}p{{margin:8px 0}}
 .head{{background:#0b63d6;color:#fff;padding:32px 0 26px}}.in{{max-width:760px;margin:0 auto;padding:0 18px}}h1{{font-size:38px;line-height:1.05;margin:0 0 10px;font-weight:800}}h2{{font-size:26px;line-height:1.15;margin:40px 0 4px;font-weight:800}}h3{{font-size:21px;line-height:1.25;margin:0;font-weight:800}}
 .sm{{font-size:14px;color:#5a6780}}.head .sm{{color:#dbe9ff}}.card,.ask{{background:#eaf3ff;border-radius:14px;padding:16px 18px;margin:12px 0}}.st{{display:inline-block;margin:0 16px 6px 0;font-size:14px;color:#5a6780}}.st b{{display:block;font-size:23px;line-height:1.2;color:#14213a}}
 .row{{padding:10px 0;border-top:1px solid #d5deec}}.row p{{margin:3px 0}}.r{{float:right;font-weight:700;margin-left:10px}}.track{{height:12px;margin:6px 0;clear:both;overflow:hidden}}.up,.dn{{float:left;height:12px;background:#179a5b}}.dn{{background:#d9433b}}
 table{{width:100%;border-collapse:collapse;font-size:15px;margin-top:10px}}th,td{{padding:9px 4px;border-bottom:1px solid #d5deec;text-align:right;vertical-align:top}}th:first-child,td:first-child{{text-align:left}}
-@media(prefers-color-scheme:dark){{body{{background:#0f1726;color:#eef3fb}}.card,.ask{{background:#1b2942}}.sm,.st{{color:#a9b7cf}}.st b{{color:#eef3fb}}.row,th,td{{border-color:#2c3b57}}}}
+form{{display:flex;margin:12px 0 6px}}input{{flex:1;min-width:0;font:inherit;color:#14213a;background:#fff;border:2px solid #0b63d6;border-radius:10px 0 0 10px;padding:11px 12px;margin:0;-webkit-appearance:none}}.btn{{display:inline-block;font:inherit;font-weight:700;color:#fff;background:#0b63d6;border:0;border-radius:10px;padding:12px 18px;text-decoration:none;cursor:pointer}}form .btn{{border-radius:0 10px 10px 0}}.chip{{display:inline-block;background:#eaf3ff;border-radius:16px;padding:5px 13px;margin:0 8px 8px 0;font-size:15px}}.gap{{margin:30px 0 8px}}p.grow{{color:#0f7a45;font-weight:600}}
+@media(prefers-color-scheme:dark){{body{{background:#0f1726;color:#eef3fb}}.card,.ask,.chip{{background:#1b2942}}p.grow{{color:#5fd39a}}.sm,.st{{color:#a9b7cf}}.st b{{color:#eef3fb}}.row,th,td{{border-color:#2c3b57}}}}
 </style></head><body><div class="head"><div class="in"><h1>Roblox trend scout</h1><p class="sm">Scan {db["scans"]}, {t.day} {t:%b}, {t:%H:%M} Slovenian time. Tracking {len(rows):,} games.</p></div></div><div class="in">
+<h2>What do you want to make?</h2><p class="sm">Type a kind of game, a game you like, or a short description.</p><form id="sf" data-repo="{e(repo)}"><input id="q" type="text" maxlength="120" placeholder="horror game" aria-label="Kind of game" autocomplete="off"><button class="btn">Search</button></form><div id="old"></div><div id="out"></div>
 <h2>Top 5 today</h2><p class="sm">Best scores that aren't already huge or seasonal. Above 3 players per 1,000 visits is strong.</p>{"".join(card(i, r) for i, r in enumerate(top, 1)) or "<p>Nothing strong right now.</p>"}
 <h2>Get ideas</h2><p class="sm">Hold to copy this and send it to Claude when you want ideas.</p><div class="ask">{e(ask)}</div>
 <h2>Top 5 this week</h2><p class="sm">Biggest growth in 7 days, compared with Roblox as a whole.</p>{"".join(line(r, "week") for r in wk) or none("a week")}
 <h2>Fastest in 24 hours</h2>{"".join(line(r, "day") for r in dy) or none("a day")}
 <h2>Genres today</h2><p class="sm">Games that grew or shrank at least 20% in 24 hours.</p>{gen("day", 20) or none("a day")}
 <h2>Genres this week</h2><p class="sm">Games that grew or shrank at least 40% in 7 days.</p>{gen("week", 40) or none("a week")}
-<h2>Top 50</h2><table><tr><th>Game</th><th>Score</th><th>Players</th><th>24 h</th></tr>{"".join(f"<tr><td>{link(r)}<br><span class=sm>{e(r['stage'])}</span></td><td>{r['score']}</td><td>{r['players']:,}</td><td>{sg(r['day'])}</td></tr>" for r in rows[:50])}</table><p style="margin-bottom:40px"></p></div></body></html>'''
+<h2>Top 50</h2><table><tr><th>Game</th><th>Score</th><th>Players</th><th>24 h</th></tr>{"".join(f"<tr><td>{link(r)}<br><span class=sm>{e(r['stage'])}</span></td><td>{r['score']}</td><td>{r['players']:,}</td><td>{sg(r['day'])}</td></tr>" for r in rows[:50])}</table><p style="margin-bottom:40px"></p></div><script src="app.js?v={NOW}"></script></body></html>'''
 
 def alert(db, rows):
     """Optional: sends new early spikes to a Discord channel if DISCORD_WEBHOOK is set."""
@@ -220,5 +229,8 @@ if __name__ == "__main__":
     db = json.load(open("data.json", encoding="utf8")) if os.path.exists("data.json") else {}
     scan(db); rows = rate(db); alert(db, rows)
     open("index.html", "w", encoding="utf8").write(page(db, rows))
+    import search
+    slim = [{k: r[k] for k in ("u", "place", "game", "players", "per", "day", "week", "like", "age")} for r in rows if r["players"] >= 50]
+    json.dump({"syn": search.SYN, "fill": sorted(search.FILL), "games": slim}, open("games.json", "w", encoding="utf8"), ensure_ascii=False, separators=(",", ":"))
     json.dump(db, open("data.json", "w", encoding="utf8"), ensure_ascii=False, separators=(",", ":"))
     print("done:", len(rows), "games, scan", db["scans"])
