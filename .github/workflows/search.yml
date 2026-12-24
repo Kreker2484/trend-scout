@@ -1,0 +1,58 @@
+name: Search for a kind of game
+on:
+  issues:
+    types: [opened, reopened]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  issues: write
+jobs:
+  search:
+    # Only the owner of this repo can start a scan
+    if: github.event.issue.user.login == github.repository_owner && startsWith(github.event.issue.title, 'Scan')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      slug: ${{ steps.scan.outputs.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        run: python3 search.py
+        env:
+          ASK: ${{ github.event.issue.title }}
+      - name: Save the results
+        run: |
+          git config user.name "trend-scout"
+          git config user.email "trend-scout@users.noreply.github.com"
+          git add s
+          git commit -m "search" || exit 0
+          for i in 1 2 3 4 5; do git pull --rebase && git push && exit 0; sleep 4; done; exit 1
+      - if: failure()
+        run: gh issue comment "$N" -R "$GITHUB_REPOSITORY" -b "The scan did not work. Roblox may be busy, so close and reopen this issue in a few minutes to try again."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.event.issue.number }}
+  publish:
+    needs: search
+    runs-on: ubuntu-latest
+    concurrency: publish
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: python3 search.py site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: page
+        uses: actions/deploy-pages@v4
+      - run: gh issue close "$N" -R "$GITHUB_REPOSITORY" -c "Done. Your results are here $PAGE#q=$SLUG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.event.issue.number }}
+          PAGE: ${{ steps.page.outputs.page_url }}
+          SLUG: ${{ needs.search.outputs.slug }}
