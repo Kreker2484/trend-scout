@@ -136,17 +136,19 @@ def scan(q, db):
     found, seat = collect(asks)
     if len(found) < 5: raise SystemExit("Roblox gave almost no games back. Try again in a few minutes.")
     G = db.get("games", {})
+    old = f"s/{slug(q)}.json"; last = set(json.load(open(old, encoding="utf8"))["ids"]) if os.path.exists(old) else set()
+    for u in last: seat[u] = seat.get(u, 0) + 2   # what the same search found last time stays in, even if Roblox skips it today
     for u, x in G.items():   # games the bot already tracks count too
-        if u not in found and any(hit(w, x["name"]) for w in main):
+        if u not in found and (u in last or any(hit(w, x["name"]) for w in main)):
             found[u] = {"n": x["p"][-1][1], "name": x["name"], "place": x["place"], "v": x.get("v") or [0, 0]}
     note = ""
     if re.search(r"\blike\b", q, re.I):   # "a game like Doors": read that game's own description to see what kind of game it is
         same = sorted([u for u in found if all(hit(w, found[u]["name"]) for w in main)], key=lambda u: -found[u]["n"])[:1]
         g = ((bot.get("https://games.roblox.com/v1/games?universeIds=" + same[0], 3) or {}).get("data") or [{}])[0] if same else {}
-        text = " ".join(str(g.get(k) or "") for k in ("name", "description", "genre_l1", "genre_l2"))
-        kinds = sorted([(-len(re.findall(r"\b" + re.escape(w), text, re.I)), w) for w in SYN if w not in main and hit(w, text)])[:2]
+        text = " ".join(str(g.get(k) or "") for k in ("name", "description", "description", "genre_l1", "genre_l2"))
+        kinds = sorted([(-sum(len(re.findall(r"\b" + re.escape(x), text, re.I)) * (2 if x == w else 1) for x in [w] + SYN[w]), w) for w in SYN if w not in main and hit(w, text)])[:2]
         if kinds:
-            kind = kinds[0][1]; note = f'{bot.clean(found[same[0]]["name"])} looks like a {kind} game, so this covers {kind} games.'
+            kind = kinds[0][1]; note = an(f'{bot.clean(found[same[0]]["name"])} looks like a {kind} game, so this covers {kind} games.')
             more, s2 = collect([w + " game" for _, w in kinds] + [kind] + SYN[kind][:4])
             for u, f in more.items(): found.setdefault(u, f)
             for u, n in s2.items(): seat[u] = seat.get(u, 0) + n
