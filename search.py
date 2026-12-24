@@ -198,7 +198,7 @@ def why(r):
 def report(q, main, label, rows, tr, partly=False, note=""):
     live = [r for r in rows if r["players"] >= 50]
     big = sorted(live, key=lambda r: -r["players"])
-    hot = [r for r in live if r["players"] >= 100 and r["stage"] not in ("Cooling", "Seasonal") and ((r["day"] or 0) >= 20 or (r["week"] or 0) >= 40 or ((r["age"] or 999) <= 60 and (r["per"] or 0) >= 1 and (r["like"] or 0) >= 75))]
+    hot = [r for r in live if r["players"] >= 100 and r["stage"] not in ("Cooling", "Seasonal") and ((r["day"] or 0) >= 20 or (r["week"] or 0) >= 40 or ((r["age"] or 999) <= 60 and ((r["per"] or 0) >= 1 or r["players"] >= 5000) and (r["like"] or 0) >= 75))]
     hot = sorted(hot, key=lambda r: -r["score"])[:8]
     total = sum(r["players"] for r in live); top3 = sum(r["players"] for r in big[:3])
     fresh = [r for r in live if (r["age"] or 999) <= 60 and r["players"] >= 500]
