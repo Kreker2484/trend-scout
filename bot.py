@@ -12,17 +12,26 @@ baby family teacher boss job factory idle rng 2 player co-op troll""".split()
 S = uuid.uuid4().hex
 NOW = int(time.time())
 
+STOP = NOW + 11 * 60   # stop asking Roblox after 11 minutes and use what we have
+COUNT = {"ok": 0, "slow down": 0, "failed": 0}
+
 def get(url, tries=4):
+    err = "out of time"
     for i in range(tries):
+        if time.time() > STOP: break
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "trend-scout (hobby project)", "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=30) as r:
-                time.sleep(.25)
+                time.sleep(.3)
+                COUNT["ok"] += 1
                 return json.load(r)
         except Exception as e:
             err = e
-            time.sleep(3 * (i + 1) ** 2 if getattr(e, "code", 0) == 429 else 2)
-    print("failed:", url[:110], err)
+            slow = getattr(e, "code", 0) == 429
+            if slow: COUNT["slow down"] += 1
+            time.sleep(min(20, 5 * (i + 1)) if slow else 2)
+    COUNT["failed"] += 1
+    if COUNT["failed"] <= 15: print("failed:", url[:110], err, flush=True)
     return None
 
 def walk(o):
@@ -37,8 +46,10 @@ def discover():
     found = {}
     def add(o, src):
         for g in walk(o):
-            f = found.setdefault(str(g["universeId"]), {"n": g.get("playerCount") or 0, "src": set()})
-            f["src"].add(src)
+            f = found.setdefault(str(g["universeId"]), {"n": 0})
+            f["n"] = max(f["n"], g.get("playerCount") or 0)
+            for k, a in (("name", "name"), ("place", "rootPlaceId"), ("up", "totalUpVotes"), ("down", "totalDownVotes")):
+                if g.get(a): f[k] = g[a]
     base = "https://apis.roblox.com/explore-api/v1/"
     for dev in ("computer", "high_end_phone"):
         token = ""
@@ -51,8 +62,11 @@ def discover():
     for sort in ("up-and-coming", "top-trending", "top-playing-now", "fun-with-friends", "top-revisited"):
         add(get(f"{base}get-sort-content?sessionId={S}&sortId={sort}&device=all&country=all"), sort)
     words = [w for w in WORDS if len(w) > 2 or w == "+1"]
+    k = NOW // 10800 * 37 % len(words); words = words[k:] + words[:k]   # start somewhere else each scan
     for w in words:
+        if time.time() > NOW + 6 * 60: break
         add(get(f"https://apis.roblox.com/search-api/omni-search?searchQuery={urllib.parse.quote(w)}&pageType=all&sessionId={S}", 2), "search")
+    print("found", len(found), "games", COUNT, round(time.time() - NOW), "seconds", flush=True)
     return found
 
 def chunks(l, n):
@@ -91,22 +105,26 @@ def scan(db):
     G = db.setdefault("games", {})
     found = discover()
     if len(found) < 50: raise SystemExit("Roblox gave almost no games, so nothing was changed. The next run will try again.")
-    want = [u for u, f in found.items() if f["n"] >= MIN_PLAYERS]
-    want += [u for u in G if u not in found or u not in want]
-    want = list(dict.fromkeys(want))
-    det, votes = {}, {}
-    for c in chunks(want, 50):
-        for g in (get("https://games.roblox.com/v1/games?universeIds=" + ",".join(c)) or {}).get("data") or []: det[str(g["id"])] = g
-    big = [u for u in det if (det[u].get("playing") or 0) >= MIN_PLAYERS]
-    for c in chunks(big, 50):
-        for g in (get("https://games.roblox.com/v1/games/votes?universeIds=" + ",".join(c)) or {}).get("data") or []: votes[str(g["id"])] = g
-    for u, g in det.items():
-        n = g.get("playing") or 0
+    # Visits and launch dates need a separate, slower lookup. Most useful games first: never looked up, then not on any list, then oldest lookup.
+    want = [u for u, f in found.items() if f["n"] >= MIN_PLAYERS] + [u for u in G if u not in found]
+    rank = lambda u: (0 if not G.get(u, {}).get("made") else 1 if u not in found else 2, G.get(u, {}).get("looked", 0) // 10800, -found.get(u, {}).get("n", 0))
+    det, bad = {}, 0
+    for c in chunks(sorted(set(want), key=rank), 50):
+        if bad >= 4 or time.time() > STOP: break
+        d = get("https://games.roblox.com/v1/games?universeIds=" + ",".join(c))
+        bad = 0 if d else bad + 1
+        for g in (d or {}).get("data") or []: det[str(g["id"])] = g
+    print("looked up", len(det), "of", len(set(want)), COUNT, round(time.time() - NOW), "seconds", flush=True)
+    for u in set(want):
+        g, f = det.get(u, {}), found.get(u, {})
+        if not g and not f: continue
+        n = g["playing"] if g.get("playing") is not None else f.get("n", 0)
         if u not in G and n < MIN_PLAYERS: continue
-        x = G.setdefault(u, {"p": [], "seen": NOW})
-        x.update(name=g.get("name") or "?", place=g.get("rootPlaceId"), made=(g.get("created") or "")[:10], genre=g.get("genre_l1") or "")
-        if u in votes: x["v"] = [votes[u].get("upVotes") or 0, votes[u].get("downVotes") or 0]
-        x["p"] = thin(x["p"] + [[NOW, n, g.get("visits") or 0]])
+        x = G.setdefault(u, {"p": [], "seen": NOW, "name": "?", "place": None, "made": ""})
+        if f.get("name"): x.update(name=f["name"], place=f.get("place") or x["place"])
+        if f.get("up"): x["v"] = [f["up"], f.get("down", 0)]
+        if g: x.update(name=g.get("name") or x["name"], place=g.get("rootPlaceId") or x["place"], made=(g.get("created") or "")[:10], vis=g.get("visits") or 0, looked=NOW)
+        x["p"] = thin(x["p"] + [[NOW, n]])
     for u in [u for u, x in G.items() if not x["p"] or NOW - x["p"][-1][0] > 5 * 86400 or max(p[1] for p in x["p"]) < MIN_PLAYERS]: del G[u]
     for u in sorted(G, key=lambda u: -max(p[1] for p in G[u]["p"]))[MAX_GAMES:]: del G[u]
     db["scans"] = db.get("scans", 0) + 1; db["at"] = NOW
@@ -120,8 +138,9 @@ def rate(db):
     b1, b7 = base(24, 2.5) or 1, base(168, 13) or 1
     today = datetime.now(timezone.utc).date()
     for u, x in db["games"].items():
-        t, n, v = x["p"][-1]
+        t, n = x["p"][-1][:2]
         if t != NOW: continue
+        v = x.get("vis") if NOW - x.get("looked", 0) < 30 * 3600 else None
         d, w = near(x["p"][:-1], 24, 2.5), near(x["p"][:-1], 168, 13)
         day = round(100 * (n / d[1] / b1 - 1)) if d and d[1] >= 50 else None
         week = round(100 * (n / w[1] / b7 - 1)) if w and w[1] >= 50 else None
